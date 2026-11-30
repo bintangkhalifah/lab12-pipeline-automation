@@ -1,177 +1,149 @@
-# Lab 12 — Data Pipeline Automation
+# Lab 12: Otomatisasi Data Pipeline
 
-In **Practice 10** you wrote one Python script that did everything:
-read the CSVs, clean them with pandas, build a star schema in DuckDB,
-run quality checks and print a report. It worked, but **you** had to run it,
-and when something went wrong you had to read the whole script to find out where.
+Nama: Bintang Khalifa Hadianto  
+NIM: 24/534951/TK/59312
 
-In this lab you rebuild the *same* pipeline the way data teams do it in industry:
+Di Practice 10, semua proses ada dalam satu script Python: membaca CSV, membersihkan data dengan pandas, membuat star schema di DuckDB, mengecek kualitas data, lalu mencetak laporan. Script itu bisa jalan, tapi harus dijalankan manual. Kalau ada error, kita juga harus membaca seluruh script untuk mencari sumbernya.
 
-| Job | Practice 10 | Lab 12 | Tool |
+Di lab ini pipeline yang sama dibuat ulang memakai tools yang umum dipakai di industri.
+
+| Pekerjaan | Practice 10 | Lab 12 | Tool |
 |---|---|---|---|
-| Extract + Load | `pd.read_csv` + `con.register` | `scripts/extract_load.py` → `raw.*` tables | Python + DuckDB |
-| Transform (clean) | pandas `strip`, `title`, `to_numeric`, `drop_duplicates` | `dbt/models/staging/stg_*.sql` | **dbt** |
-| Build star schema | SQL strings inside `con.execute(...)` | `dbt/models/marts/dim_*.sql`, `fact_sales.sql` | **dbt** |
-| Quality checks | `qc = {...}` dictionary | `schema.yml` tests: `unique`, `not_null`, `relationships` | **dbt test** |
-| Run it | you type `python etl.py` | runs every day by itself, retries, logs | **Airflow** |
-| Same environment for everyone | "works on my laptop" | dev container built from a Dockerfile image | **Docker / Codespaces** |
+| Extract dan Load | `pd.read_csv` dan `con.register` | `scripts/extract_load.py` ke tabel `raw.*` | Python, DuckDB |
+| Membersihkan data | `strip`, `title`, `to_numeric`, `drop_duplicates` | `dbt/models/staging/stg_*.sql` | dbt |
+| Membuat star schema | SQL di dalam `con.execute(...)` | `dim_*.sql` dan `fact_sales.sql` di `dbt/models/marts` | dbt |
+| Cek kualitas data | dictionary `qc = {...}` | test `unique`, `not_null`, `relationships` di `schema.yml` | dbt test |
+| Menjalankan pipeline | manual lewat `python etl.py` | terjadwal tiap hari, ada retry dan log | Airflow |
+| Environment | tergantung laptop masing-masing | dev container yang sama untuk semua | Docker, Codespaces |
+
+## Alur pipeline
 
 ```
  data/raw/*.csv
-      │  ① check_source_files   (Airflow task)
-      │  ② extract_load         (Python → DuckDB raw.*)
+      │  1. check_source_files   (task Airflow)
+      │  2. extract_load         (Python ke DuckDB raw.*)
       ▼
  warehouse/retail.duckdb
-   raw.*  ──③ dbt run──►  staging.* (views)  ──►  dw.* (star schema + mart)
-      │  ④ dbt test             (data quality)
-      │  ⑤ report               (monthly revenue in the log)
+   raw.*  ── 3. dbt run ──►  staging.* (view)  ──►  dw.* (star schema dan mart)
+      │  4. dbt test             (cek kualitas data)
+      │  5. report               (revenue bulanan di log)
       ▼
- Airflow UI: schedule, status, logs, retries
+ Airflow UI: jadwal, status, log, retry
 ```
 
----
+## A. Menyiapkan environment (10 menit)
 
-## Part A — Start your environment (10 min)
+### Opsi 1: GitHub Codespaces (disarankan)
 
-**Option 1: GitHub Codespaces (recommended)**
+1. Login ke GitHub dengan akun pribadi. Mahasiswa bisa verifikasi di <https://education.github.com> untuk dapat 180 core-hours gratis per bulan.
+2. Di repository sumber, klik **Use this template**, lalu **Create a new repository** di akun sendiri.
+3. Di repository baru, klik **Code**, buka tab **Codespaces**, lalu **Create codespace on main**.
+4. Tunggu sampai muncul `Setup complete`. Pertama kali biasanya 3 sampai 5 menit.
+5. Buka terminal baru lewat tombol `+`, lalu jalankan `make help`.
 
-1. Log in to GitHub with **your personal account**.
-   Students: verify at <https://education.github.com> to get 180 free core-hours/month.
-2. On this repository click **Use this template → Create a new repository** (in your own account).
-3. In your new repository: **Code → Codespaces → Create codespace on main**.
-4. Wait until the terminal prints `Setup complete` (first time: about 3–5 minutes).
-5. Open a **new terminal** (`+` in the terminal panel) and type `make help`.
+### Opsi 2: laptop sendiri
 
-**Option 2: your own laptop** — install Docker Desktop and VS Code with the
-*Dev Containers* extension, open this folder and choose **Reopen in Container**.
-Everything else is the same. Needs about 8 GB RAM.
+Install Docker Desktop dan VS Code dengan extension Dev Containers. Buka folder project, lalu pilih **Reopen in Container**. Langkah selanjutnya sama. Opsi ini butuh RAM sekitar 8 GB.
 
-> ⚠️ When you finish, **stop** your codespace (Codespaces menu → *Stop Current Codespace*).
-> A running codespace uses your free hours even when you are not typing.
+> Kalau sudah selesai, hentikan codespace lewat menu Codespaces, pilih **Stop Current Codespace**. Codespace yang masih menyala tetap memakai jam gratis.
 
----
+## B. Menjalankan pipeline secara manual (20 menit)
 
-## Part B — Run the pipeline by hand (20 min)
-
-Run each step yourself first, so you know what Airflow will automate.
+Sebelum diotomatisasi, coba dulu tiap langkahnya satu per satu.
 
 ```bash
-make el          # ① Extract + Load: CSV -> raw.customers, raw.products, raw.sales
-make tables      # what is in the warehouse now?
-make transform   # ② dbt run: raw -> staging -> dw
-make tables      # look again: staging.* and dw.* appeared
-make test        # ③ dbt test: 18 checks
+make el          # Extract dan Load: CSV ke raw.customers, raw.products, raw.sales
+make tables      # lihat isi warehouse
+make transform   # dbt run: raw ke staging ke dw
+make tables      # cek lagi, staging.* dan dw.* sudah muncul
+make test        # dbt test: cek kualitas data
 ```
 
-Questions:
+Pertanyaan:
 
-1. Open `dbt/models/staging/stg_sales.sql`. Find the SQL line that does the same
-   job as each pandas line from Practice 10 (`to_datetime`, `fillna(0)`,
-   `drop_duplicates`, negative quantity).
-2. `raw.sales` has 244 rows but `dw.fact_sales` has 241. Where did 3 rows go?
-   Use `make sql Q="SELECT ..."` to prove it, for example
-   `make sql Q="SELECT count(*) FROM staging.stg_sales"`.
-3. `make test` shows **1 warning**. Which test? Why is it a *warning* and not an *error*?
-   (Look at `dbt/models/staging/schema.yml`.)
-4. Open `dbt/models/marts/fact_sales.sql`. It never says *which* table to build first.
-   How does dbt know that `stg_sales` must exist before `fact_sales`?
+1. Buka `dbt/models/staging/stg_sales.sql`. Baris SQL mana yang fungsinya sama dengan kode pandas di Practice 10 (`to_datetime`, `fillna(0)`, `drop_duplicates`, dan quantity negatif)?
+2. `raw.sales` punya 244 baris, tapi `dw.fact_sales` hanya 241. Ke mana 3 baris sisanya? Buktikan dengan `make sql`, contohnya `make sql Q="SELECT count(*) FROM staging.stg_sales"`.
+3. Ada 1 warning di hasil `make test`. Test mana itu, dan kenapa hanya warning, bukan error? Lihat `dbt/models/staging/schema.yml`.
+4. `dbt/models/marts/fact_sales.sql` tidak menyebut tabel mana yang harus dibuat duluan. Bagaimana dbt tahu `stg_sales` harus ada sebelum `fact_sales`?
 
-Optional: `make docs` and open port **8081** to see the lineage graph.
+Opsional: jalankan `make docs`, lalu buka port 8081 untuk melihat lineage graph.
 
----
-
-## Part C — Let Airflow run it (30 min)
+## C. Menjalankan pipeline dengan Airflow (30 menit)
 
 ```bash
-make airflow     # starts Airflow. Keep this terminal open. Stop with Ctrl+C.
+make airflow     # jangan tutup terminal ini, hentikan dengan Ctrl+C
 ```
 
-Open the **Ports** tab → port **8080** → click the 🌐 globe icon.
-(No password is needed in this lab environment.)
+Buka tab **Ports**, cari port 8080, lalu klik ikon globe. Tidak perlu password.
 
-1. Find the DAG **`retail_pipeline`**. It is **paused** — switch the toggle on.
-2. Click ▶ **Trigger** to run it now. Open the **Graph** view and watch the 5 tasks
-   turn green: `check_source_files → extract_load → dbt_run → dbt_test → report`.
-3. Click the **report** task → **Logs**: the monthly revenue table is there.
-4. Click **extract_load** → **XCom**: the row counts it returned.
-5. Read `dags/retail_pipeline.py`. Find: the schedule, the retries, and the line that
-   sets the order of the tasks (`>>`).
+1. Cari DAG `retail_pipeline`, lalu aktifkan toggle-nya karena masih paused.
+2. Klik **Trigger**. Di tampilan **Graph**, perhatikan task berubah hijau satu per satu: `check_source_files`, `extract_load`, `dbt_run`, `dbt_test`, `report`.
+3. Klik task `report`, buka **Logs** untuk melihat tabel revenue bulanan.
+4. Klik task `extract_load`, buka **XCom** untuk melihat jumlah baris yang dimuat.
+5. Baca `dags/retail_pipeline.py`. Cari jadwal, pengaturan retry, dan baris yang mengatur urutan task (`>>`).
 
-No browser? `make run-dag` runs the whole DAG once in the terminal.
+Kalau tidak pakai browser, `make run-dag` bisa menjalankan seluruh DAG sekali lewat terminal.
 
----
+## D. Skenario otomatisasi (20 menit)
 
-## Part D — Automation in action (20 min)
+### Skenario 1: ada data baru
 
-**Scenario 1 — new data arrives.** In a *second* terminal:
+Jalankan di terminal kedua.
 
 ```bash
-make new-day     # sales_2024_07.csv lands in data/raw/
+make new-day     # sales_2024_07.csv masuk ke data/raw/
 ```
 
-Trigger the DAG again. July 2024 now appears in the report.
-You changed **no code** — the pipeline picked up the new file by itself.
+Trigger DAG lagi. Data Juli 2024 akan ikut diproses tanpa perlu mengubah kode.
 
-**Scenario 2 — bad data arrives.**
+### Skenario 2: ada data rusak
 
 ```bash
-make break       # a file with customer_id = 999 (does not exist)
+make break       # file berisi customer_id 999 yang tidak terdaftar
 ```
 
-Trigger the DAG. Which task turns red? Open its log and find the failing test.
-Which task did **not** run, and why is that a good thing?
+Trigger DAG, lalu cek task mana yang merah dan test apa yang gagal di log-nya. Task mana yang tidak dijalankan, dan kenapa itu justru bagus?
 
 ```bash
-make fix         # remove the bad file, then trigger again -> all green
+make fix         # hapus file rusak, lalu trigger lagi sampai semua hijau
 ```
 
-Discussion: when `dbt_test` failed, had `dbt_run` *already* written the bad row into
-`dw.fact_sales`? How could you stop bad data **before** it reaches the warehouse?
-(Hint: look up `dbt build`.)
+Bahan diskusi: saat `dbt_test` gagal, apakah baris rusak sudah terlanjur masuk ke `dw.fact_sales`? Bagaimana cara menahannya sebelum masuk warehouse? Petunjuk: pelajari `dbt build`.
 
----
+## E. Latihan (tugas rumah)
 
-## Part E — Exercises (homework)
+Masukkan query analitik dari Practice 10 ke dalam pipeline.
 
-Take the analytic queries from your Practice 10 assignment and make them part
-of the automated pipeline:
+1. `dbt/models/marts/mart_sales_region_month.sql`: penjualan per region per bulan (join `dim_customer`).
+2. `mart_top5_products_per_category.sql`: 5 produk teratas per kategori dengan `ROW_NUMBER()` atau `QUALIFY`.
+3. `mart_revenue_growth.sql`: pertumbuhan revenue bulanan dengan `LAG()`.
+4. `mart_top_customers.sql`: customer dengan total belanja tertinggi.
+5. Tambahkan satu test di `dbt/models/marts/schema.yml`, misalnya `accepted_values` pada `dim_product.category`.
+6. Tambahkan satu task di DAG, misalnya setelah `report`, untuk menyimpan `mart_monthly_revenue` ke `data/export/monthly_revenue.csv`.
 
-1. **`dbt/models/marts/mart_sales_region_month.sql`** — sales per region per month
-   (join `dim_customer`).
-2. **`mart_top5_products_per_category.sql`** — use a window function
-   (`ROW_NUMBER()` or `QUALIFY`).
-3. **`mart_revenue_growth.sql`** — month-over-month growth with `LAG()`.
-4. **`mart_top_customers.sql`** — customers with the highest total spending.
-5. Add **one new test** to `dbt/models/marts/schema.yml`, for example
-   `accepted_values` on `dim_product.category`.
-6. Add **one new task** to the DAG, for example a task after `report` that writes
-   `mart_monthly_revenue` to `data/export/monthly_revenue.csv`.
+Jalankan `make transform test`, trigger DAG, lalu kumpulkan link repository.
 
-Run `make transform test`, then trigger the DAG. Submit the link to your repository.
-
----
-
-## Folder map
+## Struktur folder
 
 ```
-.devcontainer/      environment recipe (image, tools, ports)  ← Docker
-data/raw/           source files the pipeline reads
-data/incoming/      a "tomorrow" file for Scenario 1
-data/bad/           a broken file for Scenario 2
-scripts/            extract_load.py (E+L), query.py (look inside the warehouse)
-dbt/                models/staging, models/marts, tests  ← T + quality
-dags/               retail_pipeline.py  ← Airflow
-warehouse/          retail.duckdb (created when you run the pipeline)
+.devcontainer/      konfigurasi environment (image, tool, port)
+data/raw/           file sumber yang dibaca pipeline
+data/incoming/      data baru untuk skenario 1
+data/bad/           data rusak untuk skenario 2
+scripts/            extract_load.py dan query.py
+dbt/                model staging, marts, dan test
+dags/               retail_pipeline.py untuk Airflow
+warehouse/          retail.duckdb, dibuat saat pipeline dijalankan
 ```
 
 ## Troubleshooting
 
-| Problem | Fix |
+| Masalah | Solusi |
 |---|---|
-| `airflow: command not found` | Setup still running, or open a **new** terminal |
-| `Could not set lock on file ... retail.duckdb` | Another program has the database open for writing. Close it; use `make sql` (read-only) to look |
-| DAG not in the UI | Wait 10 seconds; check for Python errors: `airflow dags list-import-errors` |
-| Port 8080 shows nothing | Is `make airflow` still running? Look for errors in that terminal |
-| Start again from zero | `make reset` |
+| `airflow: command not found` | Tunggu setup selesai atau buka terminal baru |
+| `Could not set lock on file ... retail.duckdb` | Tutup program lain yang sedang menulis ke database. Untuk sekadar melihat data, pakai `make sql` |
+| DAG tidak muncul | Tunggu 10 detik, lalu cek dengan `airflow dags list-import-errors` |
+| Port 8080 kosong | Pastikan `make airflow` masih jalan dan cek error di terminalnya |
+| Mau mulai dari awal | `make reset` |
 
-Versions: Python 3.12 · Apache Airflow 3.4.0 · dbt Core 1.12 + dbt-duckdb · DuckDB 2.0
+Versi: Python 3.12, Apache Airflow 3.4.0, dbt Core 1.12 dengan dbt-duckdb, DuckDB 2.0
